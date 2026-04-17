@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ScannerPro - Advanced Live Document Scanner</title>
+    <meta name="description" content="A powerful, browser-based document scanner with real-time detection, OCR, and PDF export.">
+    
+    <!-- CDNs -->
+    <script src="https://docs.opencv.org/4.5.1/opencv.js" async></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.3/dist/tesseract.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1e40af;
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #38bdf8;
+            --danger: #ef4444;
+            --success: #22c55e;
+            --glass: rgba(30, 41, 59, 0.7);
+            --border: rgba(255, 255, 255, 0.1);
+        }
+
+        [data-theme="light"] {
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #0f172a;
+            --text-muted: #64748b;
+            --glass: rgba(255, 255, 255, 0.8);
+            --border: rgba(0, 0, 0, 0.1);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Outfit', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            transition: background-color 0.3s ease;
+        }
+
+        /* --- Layout --- */
+        #app {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            position: relative;
+        }
+
+        /* --- Loading Screen --- */
+        #loading-screen {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: var(--bg);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 4px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        /* --- Camera View --- */
+        #scanner-container {
+            flex: 1;
+            position: relative;
+            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #video-feed {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        #overlay-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+
+        /* --- Scanner UI Overlays --- */
+        .ui-overlay {
+            position: absolute;
+            z-index: 10;
+        }
+
+        .top-bar {
+            top: 0;
+            left: 0;
+            right: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.5), transparent);
+        }
+
+        .bottom-controls {
+            bottom: 30px;
+            left: 0;
+            right: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+        }
+
+        .capture-group {
+            display: flex;
+            align-items: center;
+            gap: 40px;
+        }
+
+        .btn-round {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            border: none;
+            background: var(--glass);
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            transition: all 0.2s;
+        }
+
+        .btn-capture {
+            width: 80px;
+            height: 80px;
+            background: white;
+            border: 5px solid rgba(255,255,255,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.1s;
+        }
+
+        .btn-capture:active {
+            transform: scale(0.9);
+        }
+
+        .pulse {
+            animation: pulse-ring 1.5s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+        }
+
+        /* --- Feedback Toast --- */
+        #feedback-toast {
+            position: absolute;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--glass);
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: 600;
+            backdrop-filter: blur(5px);
+            border: 1px solid var(--border);
+            opacity: 0;
+            transition: opacity 0.3s;
+            pointer-events: none;
+        }
+
+        /* --- Gallery Strip --- */
+        #gallery-strip {
+            position: absolute;
+            bottom: 130px;
+            left: 0;
+            right: 0;
+            display: flex;
+            gap: 12px;
+            padding: 10px 20px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .thumb {
+            width: 60px;
+            height: 80px;
+            border-radius: 6px;
+            background: var(--surface);
+            object-fit: cover;
+            border: 2px solid transparent;
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+
+        .thumb.active { border-color: var(--primary); }
+
+        /* --- Edit Modal --- */
+        .modal {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            background: var(--bg);
+            display: none;
+            flex-direction: column;
+        }
+
+        .modal-header {
+            padding: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .modal-body {
+            flex: 1;
+            position: relative;
+            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        #crop-canvas-container {
+            position: relative;
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        .crop-handle {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            background: var(--primary);
+            border: 3px solid white;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            cursor: move;
+            z-index: 10;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+
+        .modal-footer {
+            padding: 20px;
+            background: var(--surface);
+            display: flex;
+            gap: 10px;
+            overflow-x: auto;
+        }
+
+        /* --- Enhancement Filters --- */
+        .filter-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 70px;
+            font-size: 11px;
+            color: var(--text-muted);
+            cursor: pointer;
+        }
+
+        .filter-btn.active { color: var(--primary); }
+        .filter-preview {
+            width: 44px;
+            height: 44px;
+            border-radius: 8px;
+            background: #334155;
+            border: 2px solid transparent;
+        }
+        .active .filter-preview { border-color: var(--primary); }
+
+        /* --- OCR Panel --- */
+        #ocr-panel {
+            padding: 20px;
+            background: var(--surface);
+            max-height: 50vh;
+            overflow-y: auto;
+            border-top-left-radius: 20px;
+            border-top-right-radius: 20px;
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            transform: translateY(100%);
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        #ocr-panel.open { transform: translateY(0); }
+
+        .btn {
+            padding: 10px 20px;
+            border-radius: 8px;
+            border: none;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: opacity 0.2s;
+        }
+
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* --- Animations --- */
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.5; }
+            100% { transform: scale(1.3); opacity: 0; }
+        }
+
+        .flash {
+            position: fixed;
+            inset: 0;
+            background: white;
+            z-index: 1000;
+            pointer-events: none;
+            opacity: 0;
+        }
+
+        @keyframes capture-flash {
+            0% { opacity: 0; }
+            10% { opacity: 0.8; }
+            100% { opacity: 0; }
+        }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--primary);
+        }
+
+        /* --- Responsive Tweaks --- */
+        @media (max-width: 600px) {
+            .btn-round { width: 44px; height: 44px; }
+            .btn-capture { width: 70px; height: 70px; }
+        }
+    </style>
+</head>
+<body data-theme="dark">
+
+<div id="loading-screen">
+    <div class="spinner"></div>
+    <h2 id="loading-text">Initializing Scanner...</h2>
+</div>
+
+<div id="app">
+    <!-- Camera Section -->
+    <div id="scanner-container">
+        <video id="video-feed" autoplay playsinline muted></video>
+        <canvas id="overlay-canvas"></canvas>
+        
+        <div id="feedback-toast">Hold steady</div>
+
+        <div class="ui-overlay top-bar">
+            <button class="btn-round" onclick="toggleTheme()" id="theme-toggle">
+                <i data-lucide="sun"></i>
+            </button>
+            <div style="font-weight: 700; font-size: 1.2rem; letter-spacing: -0.5px;">Scanner<span style="color:var(--primary)">Pro</span></div>
+            <button class="btn-round" onclick="toggleSettings()">
+                <i data-lucide="settings"></i>
+            </button>
+        </div>
+
+        <div id="gallery-strip"></div>
+
+        <div class="ui-overlay bottom-controls">
+            <div class="capture-group">
+                <button class="btn-round" onclick="switchCamera()">
+                    <i data-lucide="refresh-cw"></i>
+                </button>
+                <div style="position:relative">
+                    <div class="pulse" style="position:absolute; inset:0; border-radius:50%; border:2px solid var(--primary)"></div>
+                    <button class="btn-round btn-capture" onclick="captureImage()">
+                        <div style="width: 25px; height: 25px; border-radius: 50%; background: var(--primary);"></div>
+                    </button>
+                </div>
+                <button class="btn-round" id="flash-toggle" onclick="toggleFlash()">
+                    <i data-lucide="zap"></i>
+                </button>
+            </div>
+            
+            <div style="display:flex; gap:10px">
+                <button class="btn btn-secondary" onclick="exportPDF()" id="pdf-btn" disabled>
+                    <i data-lucide="file-text"></i> PDF
+                </button>
+                <button class="btn btn-primary" onclick="openGallery()">
+                    <i data-lucide="grid"></i> Scans
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit/Crop Modal -->
+    <div id="edit-modal" class="modal">
+        <div class="modal-header">
+            <button class="btn-round" onclick="closeEdit()"><i data-lucide="chevron-left"></i></button>
+            <h3>Enhance Scan</h3>
+            <button class="btn btn-primary" onclick="saveEdits()">Done</button>
+        </div>
+        <div class="modal-body">
+            <div id="crop-canvas-container">
+                <canvas id="edit-canvas"></canvas>
+                <!-- Handles added via JS -->
+            </div>
+        </div>
+        <div class="modal-footer">
+            <div class="filter-btn active" onclick="applyFilter('original')">
+                <div class="filter-preview" style="background: #64748b"></div>
+                Original
+            </div>
+            <div class="filter-btn" onclick="applyFilter('grayscale')">
+                <div class="filter-preview" style="background: #94a3b8"></div>
+                Grayscale
+            </div>
+            <div class="filter-btn" onclick="applyFilter('bw')">
+                <div class="filter-preview" style="background: #000; border:1px solid #fff"></div>
+                B&W
+            </div>
+            <div class="filter-btn" onclick="applyFilter('contrast')">
+                <div class="filter-preview" style="background: #1e293b; border-color: #38bdf8"></div>
+                Vivid
+            </div>
+            <div class="filter-btn" onclick="runOCR()">
+                <div class="filter-preview" style="background: var(--primary); display:flex; align-items:center; justify-content:center"><i data-lucide="type" size="16"></i></div>
+                OCR
+            </div>
+        </div>
+        <div style="padding: 0 20px 20px;">
+            <div style="display:flex; justify-content:space-between; margin-bottom: 5px; font-size:12px">
+                <span>Brightness</span>
+                <span id="brightness-val">100%</span>
+            </div>
+            <input type="range" min="50" max="150" value="100" oninput="adjustBrightness(this.value)">
+        </div>
+    </div>
+
+    <!-- OCR Sidebar -->
+    <div id="ocr-panel">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px">
+            <h4>Extracted Text</h4>
+            <button class="btn-round" onclick="toggleOCRPanel()"><i data-lucide="x" size="18"></i></button>
+        </div>
+        <textarea id="ocr-text" style="width:100%; height:150px; background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px; margin-bottom:15px;"></textarea>
+        <button class="btn btn-primary" style="width:100%" onclick="copyOCRText()">
+            <i data-lucide="copy"></i> Copy Text
+        </button>
+    </div>
+
+    <div class="flash" id="shutter-flash"></div>
+</div>
+
+<script>
+    // --- State Management ---
+    let state = {
+        scans: [],
+        currentScanIndex: null,
+        stream: null,
+        isFrontCamera: false,
+        flashOn: false,
+        isOpenCVReady: false,
+        isTesseractReady: false,
+        processing: false,
+        lastDetectionPoints: null
+    };
+
+    // --- DOM Elements ---
+    const elements = {
+        video: document.getElementById('video-feed'),
+        overlay: document.getElementById('overlay-canvas'),
+        editModal: document.getElementById('edit-modal'),
+        editCanvas: document.getElementById('edit-canvas'),
+        galleryStrip: document.getElementById('gallery-strip'),
+        loadingScreen: document.getElementById('loading-screen'),
+        shutterFlash: document.getElementById('shutter-flash'),
+        feedback: document.getElementById('feedback-toast'),
+        ocrPanel: document.getElementById('ocr-panel'),
+        ocrText: document.getElementById('ocr-text')
+    };
+
+    // --- Initialization ---
+    window.onload = async () => {
+        lucide.createIcons();
+        loadFromStorage();
+        updateGallery();
+        
+        // Wait for libraries
+        const checkLibs = setInterval(() => {
+            if (typeof cv !== 'undefined' && typeof Tesseract !== 'undefined') {
+                clearInterval(checkLibs);
+                state.isOpenCVReady = true;
+                initApp();
+            }
+        }, 500);
+
+        // Fallback for OpenCV async load
+        if (typeof cv !== 'undefined') cv.onRuntimeInitialized = () => { state.isOpenCVReady = true; };
+    };
+
+    async function initApp() {
+        elements.loadingScreen.style.opacity = '0';
+        setTimeout(() => elements.loadingScreen.style.display = 'none', 500);
+        await startCamera();
+        requestAnimationFrame(processingLoop);
+    }
+
+    // --- Camera Manager ---
+    async function startCamera() {
+        if (state.stream) {
+            state.stream.getTracks().forEach(track => track.stop());
+        }
+
+        const constraints = {
+            video: {
+                facingMode: state.isFrontCamera ? "user" : "environment",
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
+            }
+        };
+
+        try {
+            state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+            elements.video.srcObject = state.stream;
+            
+            // Wait for video metadata to size canvases
+            elements.video.onloadedmetadata = () => {
+                elements.overlay.width = elements.video.videoWidth;
+                elements.overlay.height = elements.video.videoHeight;
+            };
+        } catch (err) {
+            console.error("Camera error:", err);
+            alert("Please allow camera access to use the scanner.");
+        }
+    }
+
+    function switchCamera() {
+        state.isFrontCamera = !state.isFrontCamera;
+        startCamera();
+    }
+
+    // --- Computer Vision Loop ---
+    let lastDetection = null;
+
+    function processingLoop() {
+        if (!state.isOpenCVReady || state.processing || elements.video.readyState < 2) {
+            requestAnimationFrame(processingLoop);
+            return;
+        }
+
+        try {
+            const ctx = elements.overlay.getContext('2d');
+            ctx.clearRect(0, 0, elements.overlay.width, elements.overlay.height);
+
+            // Create matrix from video
+            let src = cv.imread(elements.video);
+            let dst = new cv.Mat();
+            
+            // 1. Brightness Check
+            let mean = cv.mean(src);
+            let avgIntensity = (mean[0] + mean[1] + mean[2]) / 3;
+            
+            // 2. Blur Check (Laplacian Variance)
+            cv.cvtColor(src, dst, cv.COLOR_RGBA2GRAY);
+            let lap = new cv.Mat();
+            cv.Laplacian(dst, lap, cv.CV_64F);
+            let myMean = new cv.Mat();
+            let myStdDev = new cv.Mat();
+            cv.meanStdDev(lap, myMean, myStdDev);
+            let variance = myStdDev.data64F[0] * myStdDev.data64F[0];
+            
+            // Clean up blur detection mats immediately
+            lap.delete(); myMean.delete(); myStdDev.delete();
+
+            // 3. Edge Detection
+            cv.GaussianBlur(dst, dst, new cv.Size(5, 5), 0);
+            cv.Canny(dst, dst, 75, 200);
+
+            // Find Contours
+            let contours = new cv.MatVector();
+            let hierarchy = new cv.Mat();
+            cv.findContours(dst, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+            let maxArea = 0;
+            let bestContour = null;
+
+            for (let i = 0; i < contours.size(); ++i) {
+                let cnt = contours.get(i);
+                let area = cv.contourArea(cnt);
+                if (area > 15000) { 
+                    let peri = cv.arcLength(cnt, true);
+                    let approx = new cv.Mat();
+                    cv.approxPolyDP(cnt, approx, 0.02 * peri, true);
+                    
+                    if (approx.rows === 4 && area > maxArea) {
+                        if (bestContour) bestContour.delete();
+                        maxArea = area;
+                        bestContour = approx;
+                    } else {
+                        approx.delete();
+                    }
+                }
+                cnt.delete(); // CRITICAL: Fix memory leak
+            }
+
+            // Quality Feedback Logic
+            if (avgIntensity < 40) {
+                updateFeedback("Too dark - find more light", "warning");
+                state.lastDetectionPoints = null;
+            } else if (variance < 100) {
+                updateFeedback("Blurry - hold steady", "warning");
+                state.lastDetectionPoints = null;
+            } else if (bestContour) {
+                drawDetection(bestContour, ctx);
+                
+                // Store points as plain JS array to avoid memory race conditions
+                state.lastDetectionPoints = [];
+                for (let i = 0; i < 4; i++) {
+                    state.lastDetectionPoints.push({ 
+                        x: bestContour.data32S[i * 2], 
+                        y: bestContour.data32S[i * 2 + 1] 
+                    });
+                }
+                
+                updateFeedback("Perfect! Capture now", "success");
+            } else {
+                state.lastDetectionPoints = null;
+                updateFeedback("Align document with frame", "muted");
+            }
+
+            if (bestContour) bestContour.delete();
+
+            // Clean up
+            src.delete();
+            dst.delete();
+            contours.delete();
+            hierarchy.delete();
+        } catch (e) {
+            console.warn("CV error", e);
+        }
+
+        requestAnimationFrame(processingLoop);
+    }
+
+
+    function drawDetection(points, ctx) {
+        ctx.strokeStyle = state.primary || '#2563eb';
+        ctx.lineWidth = 10;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(points.data32S[0], points.data32S[1]);
+        for (let i = 1; i < 4; i++) {
+            ctx.lineTo(points.data32S[i * 2], points.data32S[i * 2 + 1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        
+        // Fill inside
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.2)';
+        ctx.fill();
+    }
+
+    function updateFeedback(msg, type) {
+        elements.feedback.innerText = msg;
+        elements.feedback.style.opacity = '1';
+        elements.feedback.style.color = type === 'success' ? '#4ade80' : '#fff';
+    }
+
+    // --- Capture & Editing ---
+    async function captureImage() {
+        // Flash animation
+        elements.shutterFlash.style.animation = 'capture-flash 0.3s';
+        setTimeout(() => elements.shutterFlash.style.animation = '', 300);
+        
+        // Audio effect
+        playShutterSound();
+
+        const canvas = document.createElement('canvas');
+        canvas.width = elements.video.videoWidth;
+        canvas.height = elements.video.videoHeight;
+        canvas.getContext('2d').drawImage(elements.video, 0, 0);
+
+        const imgData = canvas.toDataURL('image/jpeg', 0.9);
+        
+        // Auto-crop if detection exists
+        let points = state.lastDetectionPoints ? JSON.parse(JSON.stringify(state.lastDetectionPoints)) : null;
+
+        const newScan = {
+            id: Date.now(),
+            original: imgData,
+            processed: imgData,
+            points: points || getDefaultPoints(canvas.width, canvas.height),
+            filter: 'original',
+            brightness: 100
+        };
+
+        state.scans.push(newScan);
+        state.currentScanIndex = state.scans.length - 1;
+        
+        updateGallery();
+        openEdit(state.scans.length - 1);
+        saveToStorage();
+    }
+
+    function getDefaultPoints(w, h) {
+        return [
+            { x: w * 0.1, y: h * 0.1 },
+            { x: w * 0.9, y: h * 0.1 },
+            { x: w * 0.9, y: h * 0.9 },
+            { x: w * 0.1, y: h * 0.9 }
+        ];
+    }
+
+    // --- Crop UI Logic ---
+    let cropHandles = [];
+    let isDragging = false;
+    let activeHandle = null;
+
+    function openEdit(index) {
+        state.currentScanIndex = index;
+        const scan = state.scans[index];
+        elements.editModal.style.display = 'flex';
+        
+        const img = new Image();
+        img.onload = () => {
+            // Target canvas size (responsive)
+            const margin = 40;
+            const containerW = window.innerWidth - margin;
+            const containerH = window.innerHeight * 0.6;
+            const ratio = Math.min(containerW / img.width, containerH / img.height);
+            
+            elements.editCanvas.width = img.width * ratio;
+            elements.editCanvas.height = img.height * ratio;
+            elements.editCanvas.dataset.ratio = ratio;
+
+            const ctx = elements.editCanvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, elements.editCanvas.width, elements.editCanvas.height);
+            
+            setupHandles(scan.points, ratio);
+            renderCropOverlay();
+        };
+        img.src = scan.original;
+    }
+
+    function setupHandles(points, ratio) {
+        // Clear old handles
+        document.querySelectorAll('.crop-handle').forEach(h => h.remove());
+        cropHandles = points.map((p, i) => {
+            const el = document.createElement('div');
+            el.className = 'crop-handle';
+            el.dataset.index = i;
+            el.style.left = (p.x * ratio) + 'px';
+            el.style.top = (p.y * ratio) + 'px';
+            
+            el.addEventListener('mousedown', startDrag);
+            el.addEventListener('touchstart', startDrag, {passive: false});
+            
+            document.getElementById('crop-canvas-container').appendChild(el);
+            return { x: p.x * ratio, y: p.y * ratio, el };
+        });
+    }
+
+    function startDrag(e) {
+        e.preventDefault();
+        isDragging = true;
+        activeHandle = cropHandles[e.target.dataset.index];
+        
+        const move = (me) => {
+            if (!isDragging) return;
+            const clientX = me.touches ? me.touches[0].clientX : me.clientX;
+            const clientY = me.touches ? me.touches[0].clientY : me.clientY;
+            const rect = elements.editCanvas.getBoundingClientRect();
+            
+            activeHandle.x = Math.max(0, Math.min(clientX - rect.left, rect.width));
+            activeHandle.y = Math.max(0, Math.min(clientY - rect.top, rect.height));
+            
+            activeHandle.el.style.left = activeHandle.x + 'px';
+            activeHandle.el.style.top = activeHandle.y + 'px';
+            renderCropOverlay();
+        };
+
+        const stop = () => {
+            isDragging = false;
+            window.removeEventListener('mousemove', move);
+            window.removeEventListener('mouseup', stop);
+            window.removeEventListener('touchmove', move);
+            window.removeEventListener('touchend', stop);
+        };
+
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', stop);
+        window.addEventListener('touchmove', move, {passive: false});
+        window.addEventListener('touchend', stop);
+    }
+
+    function renderCropOverlay() {
+        const ctx = elements.editCanvas.getContext('2d');
+        // Redraw image
+        const img = new Image();
+        img.onload = () => {
+           ctx.drawImage(img, 0, 0, elements.editCanvas.width, elements.editCanvas.height);
+           // Draw overlay
+           ctx.fillStyle = 'rgba(0,0,0,0.4)';
+           ctx.fillRect(0,0, elements.editCanvas.width, elements.editCanvas.height);
+           
+           ctx.save();
+           ctx.beginPath();
+           ctx.moveTo(cropHandles[0].x, cropHandles[0].y);
+           cropHandles.forEach(h => ctx.lineTo(h.x, h.y));
+           ctx.closePath();
+           ctx.clip();
+           ctx.drawImage(img, 0, 0, elements.editCanvas.width, elements.editCanvas.height);
+           ctx.restore();
+
+           ctx.strokeStyle = '#2563eb';
+           ctx.lineWidth = 3;
+           ctx.beginPath();
+           ctx.moveTo(cropHandles[0].x, cropHandles[0].y);
+           cropHandles.forEach(h => ctx.lineTo(h.x, h.y));
+           ctx.closePath();
+           ctx.stroke();
+        };
+        img.src = state.scans[state.currentScanIndex].original;
+    }
+
+    // --- OpenCV Transformation & Filters ---
+    async function saveEdits() {
+        const scan = state.scans[state.currentScanIndex];
+        const ratio = parseFloat(elements.editCanvas.dataset.ratio);
+        
+        // Update stored points
+        scan.points = cropHandles.map(h => ({ x: h.x / ratio, y: h.y / ratio }));
+        
+        await processFinalImage(scan);
+        closeEdit();
+        updateGallery();
+        saveToStorage();
+    }
+
+    async function processFinalImage(scan) {
+        let src = cv.imread(await loadImage(scan.original));
+        
+        // 1. Perspective Transform
+        // Sort points: TL, TR, BR, BL
+        let pts = scan.points.slice().sort((a,b) => a.y - b.y);
+        let top = pts.slice(0, 2).sort((a,b) => a.x - b.x);
+        let bottom = pts.slice(2, 4).sort((a,b) => a.x - b.x);
+        let sorted = [top[0], top[1], bottom[1], bottom[0]];
+
+        const w = Math.max(
+            Math.hypot(sorted[1].x - sorted[0].x, sorted[1].y - sorted[0].y),
+            Math.hypot(sorted[2].x - sorted[3].x, sorted[2].y - sorted[3].y)
+        );
+        const h = Math.max(
+            Math.hypot(sorted[3].x - sorted[0].x, sorted[3].y - sorted[0].y),
+            Math.hypot(sorted[2].x - sorted[1].x, sorted[2].y - sorted[1].y)
+        );
+
+        let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, sorted.flatMap(p => [p.x, p.y]));
+        let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
+        let M = cv.getPerspectiveTransform(srcTri, dstTri);
+        let dst = new cv.Mat();
+        cv.warpPerspective(src, dst, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+
+        // 2. Enhancement Filters
+        if (scan.filter === 'grayscale' || scan.filter === 'bw') {
+            cv.cvtColor(dst, dst, cv.COLOR_RGBA2GRAY);
+            if (scan.filter === 'bw') {
+                cv.adaptiveThreshold(dst, dst, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 11, 2);
+            }
+        } else if (scan.filter === 'contrast') {
+            dst.convertTo(dst, -1, 1.2, 10); // Alpha (contrast), Beta (brightness)
+        }
+
+        // 3. Brightness adjustment
+        if (scan.brightness !== 100) {
+            dst.convertTo(dst, -1, 1, (scan.brightness - 100) * 0.5);
+        }
+
+        const finalCanvas = document.createElement('canvas');
+        cv.imshow(finalCanvas, dst);
+        scan.processed = finalCanvas.toDataURL('image/jpeg', 0.85);
+
+        // Cleanup
+        src.delete(); dst.delete(); M.delete(); srcTri.delete(); dstTri.delete();
+    }
+
+    function applyFilter(f) {
+        const scan = state.scans[state.currentScanIndex];
+        scan.filter = f;
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        event.currentTarget.classList.add('active');
+        processFinalImage(scan).then(renderCropOverlay);
+    }
+
+    function adjustBrightness(v) {
+        const scan = state.scans[state.currentScanIndex];
+        scan.brightness = parseInt(v);
+        document.getElementById('brightness-val').innerText = v + '%';
+        processFinalImage(scan).then(renderCropOverlay);
+    }
+
+    // --- OCR & Exports ---
+    async function runOCR() {
+        const scan = state.scans[state.currentScanIndex];
+        toggleOCRPanel(true);
+        elements.ocrText.value = "Recognizing text... please wait.";
+        
+        try {
+            const worker = await Tesseract.createWorker('eng');
+            const ret = await worker.recognize(scan.processed);
+            elements.ocrText.value = ret.data.text;
+            await worker.terminate();
+        } catch (e) {
+            elements.ocrText.value = "Error during recognition.";
+        }
+    }
+
+    async function exportPDF() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        
+        elements.loadingScreen.style.display = 'flex';
+        elements.loadingScreen.style.opacity = '1';
+        document.getElementById('loading-text').innerText = "Generating PDF...";
+
+        for (let i = 0; i < state.scans.length; i++) {
+            if (i > 0) doc.addPage();
+            const img = await loadImage(state.scans[i].processed);
+            const props = doc.getImageProperties(img);
+            const width = doc.internal.pageSize.getWidth();
+            const height = (props.height * width) / props.width;
+            doc.addImage(img, 'JPEG', 0, 0, width, height);
+        }
+        
+        doc.save('scanned-document.pdf');
+        elements.loadingScreen.style.display = 'none';
+    }
+
+    // --- Utilities ---
+    function loadImage(url) {
+        return new Promise(resolve => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.src = url;
+        });
+    }
+
+    function toggleTheme() {
+        const body = document.body;
+        const current = body.getAttribute('data-theme');
+        const next = current === 'dark' ? 'light' : 'dark';
+        body.setAttribute('data-theme', next);
+        const icon = document.querySelector('#theme-toggle i');
+        icon.setAttribute('data-lucide', next === 'dark' ? 'sun' : 'moon');
+        lucide.createIcons();
+    }
+
+    function toggleOCRPanel(show) {
+        elements.ocrPanel.classList.toggle('open', show);
+    }
+
+    function copyOCRText() {
+        elements.ocrText.select();
+        document.execCommand('copy');
+        alert("Text copied!");
+    }
+
+    function updateGallery() {
+        elements.galleryStrip.innerHTML = '';
+        state.scans.forEach((scan, i) => {
+            const img = document.createElement('img');
+            img.className = `thumb ${i === state.currentScanIndex ? 'active' : ''}`;
+            img.src = scan.processed;
+            img.onclick = () => openEdit(i);
+            elements.galleryStrip.appendChild(img);
+        });
+        document.getElementById('pdf-btn').disabled = state.scans.length === 0;
+    }
+
+    function closeEdit() {
+        elements.editModal.style.display = 'none';
+    }
+
+    function saveToStorage() {
+        // We only save metadata + pointers or limit base64 due to size limits
+        // For this demo we'll try to save up to 4-5 pages
+        localStorage.setItem('scannerPro_scans', JSON.stringify(state.scans.slice(-10)));
+    }
+
+    function loadFromStorage() {
+        const saved = localStorage.getItem('scannerPro_scans');
+        if (saved) state.scans = JSON.parse(saved);
+    }
+
+    function playShutterSound() {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        oscillator.type = 'square';
+        oscillator.frequency.setValueAtTime(400, audioCtx.currentTime);
+        oscillator.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.1);
+        
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.1);
+    }
+
+</script>
+</body>
+</html>
